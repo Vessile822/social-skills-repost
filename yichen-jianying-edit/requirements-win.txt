@@ -1,0 +1,14 @@
+# Windows Jianying 6.0.0 Dual-Track Engine (win_engine) dependencies
+# Install into repo-local .venv with:
+#   uv venv .venv --python 3.14
+#   uv pip install --python .venv\Scripts\python.exe -r yichen-jianying-edit\requirements-win.txt
+
+# Pin comtypes < 1.5 because comtypes 1.5.1 fails on Python 3.14 with:
+#   ImportError: cannot import name 'gen' from 'comtypes'
+comtypes>=1.4.10,<1.5
+uiautomation>=2.0.20
+pyJianYingDraft>=0.3.1
+pymediainfo>=7.0.0
+imageio>=2.36.0
+psutil>=6.0.0
+ruff>=0.9.0

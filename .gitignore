@@ -30,6 +30,9 @@ wechat-mp-batch-exporter/**/comment-replies/
 wechat-mp-batch-exporter/**/raw-exporter/
 
 # Local caches/history
+.venv/
+.ruff_cache/
+yichen-jianying-edit/work/
 **/.versions/
 **/__pycache__/
 *.pyc
