@@ -231,29 +231,36 @@ def _detect_live_gpu_driver(
     }
 
 
-def _read_ini_nv_branch(ini_path: Path) -> tuple[bool, str | None]:
-    """Read `nv_driver_branch_version` from `commonSetting.ini` without altering Qt binary strings."""
+def _read_ini_general_key(ini_path: Path, key: str) -> tuple[bool, str | None]:
+    """Read a key under `[General]` from a Qt INI file without altering binary escapes."""
     if not ini_path.is_file():
         return False, None
     raw_text = ini_path.read_bytes().decode("utf-8", errors="surrogateescape")
     in_general = False
+    prefix = f"{key.lower()}="
     for line in raw_text.splitlines():
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             in_general = stripped.lower() == "[general]"
             continue
-        if in_general and stripped.lower().startswith("nv_driver_branch_version="):
+        if in_general and stripped.lower().startswith(prefix):
             return True, stripped.split("=", 1)[1].strip()
     return True, None
 
 
-def _update_ini_nv_branch(ini_path: Path, new_branch: str) -> bool:
-    """Surgically update `nv_driver_branch_version` in `[General]`, preserving all other lines verbatim."""
-    raw_bytes = ini_path.read_bytes()
-    newline = "\r\n" if b"\r\n" in raw_bytes else "\n"
-    text = raw_bytes.decode("utf-8", errors="surrogateescape")
-    lines = text.splitlines(keepends=False)
+def _update_ini_general_key(ini_path: Path, key: str, value: str) -> bool:
+    """Surgically update/add `key=value` under `[General]`, preserving all other lines verbatim."""
+    if ini_path.is_file():
+        raw_bytes = ini_path.read_bytes()
+        newline = "\r\n" if b"\r\n" in raw_bytes else "\n"
+        text = raw_bytes.decode("utf-8", errors="surrogateescape")
+    else:
+        ini_path.parent.mkdir(parents=True, exist_ok=True)
+        newline = "\r\n"
+        text = ""
 
+    lines = text.splitlines(keepends=False)
+    prefix = f"{key.lower()}="
     in_general = False
     general_idx: int | None = None
     replaced = False
@@ -263,7 +270,7 @@ def _update_ini_nv_branch(ini_path: Path, new_branch: str) -> bool:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             if in_general and not replaced:
-                out_lines.append(f"nv_driver_branch_version={new_branch}")
+                out_lines.append(f"{key}={value}")
                 replaced = True
             in_general = stripped.lower() == "[general]"
             if in_general:
@@ -271,22 +278,47 @@ def _update_ini_nv_branch(ini_path: Path, new_branch: str) -> bool:
             out_lines.append(line)
             continue
 
-        if in_general and stripped.lower().startswith("nv_driver_branch_version="):
-            out_lines.append(f"nv_driver_branch_version={new_branch}")
+        if in_general and stripped.lower().startswith(prefix):
+            out_lines.append(f"{key}={value}")
             replaced = True
         else:
             out_lines.append(line)
 
     if not replaced:
         if general_idx is not None:
-            out_lines.append(f"nv_driver_branch_version={new_branch}")
+            out_lines.append(f"{key}={value}")
         else:
-            out_lines.extend(["[General]", f"nv_driver_branch_version={new_branch}"])
+            out_lines.extend(["[General]", f"{key}={value}"])
 
-    trailing = newline if text.endswith(("\n", "\r")) else ""
+    trailing = newline if (not text or text.endswith(("\n", "\r"))) else ""
     new_text = newline.join(out_lines) + trailing
     ini_path.write_bytes(new_text.encode("utf-8", errors="surrogateescape"))
     return True
+
+
+def _is_qt_ini_truthy(val: str | None) -> bool:
+    """Evaluate Qt `QVariant::toBool()` semantics for an INI string value."""
+    if val is None:
+        return False
+    norm = val.strip().lower()
+    if norm in {"true", "yes", "on"}:
+        return True
+    if norm in {"", "false", "no", "off", "0"}:
+        return False
+    try:
+        return int(norm) != 0
+    except ValueError:
+        return True
+
+
+def _read_ini_nv_branch(ini_path: Path) -> tuple[bool, str | None]:
+    """Read `nv_driver_branch_version` from `commonSetting.ini` without altering Qt binary strings."""
+    return _read_ini_general_key(ini_path, "nv_driver_branch_version")
+
+
+def _update_ini_nv_branch(ini_path: Path, new_branch: str) -> bool:
+    """Surgically update `nv_driver_branch_version` in `[General]`, preserving all other lines verbatim."""
+    return _update_ini_general_key(ini_path, "nv_driver_branch_version", new_branch)
 
 
 def _inspect_recent_vedetector_logs(
@@ -367,6 +399,10 @@ def check_env_detect_state(paths: dict[str, Any] | None = None) -> dict[str, Any
     env_json_path = Path(resolved["env_detect_json"])
     sim_json_path = Path(resolved["env_detect_simulate_json"])
     ini_path = Path(resolved["common_setting_ini"])
+    buried_cfg_path = Path(
+        resolved.get("buried_point_log_cfg")
+        or (env_json_path.parent / "buriedPointLogCfg")
+    )
     log_dir = Path(resolved["log_dir"]) if resolved.get("log_dir") else None
 
     running_procs = _list_running_target_processes()
@@ -399,17 +435,29 @@ def check_env_detect_state(paths: dict[str, Any] | None = None) -> dict[str, Any
 
     detected_driver = _detect_live_gpu_driver(simulate_driver=sim_driver)
     ini_exists, ini_nv_branch = _read_ini_nv_branch(ini_path)
+    buried_exists, buried_disable_raw = _read_ini_general_key(
+        buried_cfg_path, "disable_env_detector"
+    )
+    buried_disabled_effective = _is_qt_ini_truthy(buried_disable_raw)
     recent_logs = _inspect_recent_vedetector_logs(log_dir)
 
     issues: list[str] = []
     reg_vals = registry.get("values") or {}
     need_recheck = reg_vals.get("need_recheck")
-    disable_env = reg_vals.get("disable_env_detector")
 
-    if need_recheck == 1:
-        issues.append("Registry need_recheck is 1 (triggers VEDetector UI on startup)")
-    if not disable_env:
-        issues.append("Registry disable_env_detector is not set to 1")
+    # VECreator.dll (`CheckEnvDetectorTask::needStartVEDetectorUI` -> 0x7e2500) reads
+    # `disable_env_detector` from `VEConfig::getBuriedPointLogCfgIni()`
+    # (`Config/buriedPointLogCfg`), NOT from HKCU registry or `globalSetting`.
+    # When true, it short-circuits before checking `need_recheck`.
+    if not buried_disabled_effective:
+        issues.append(
+            "Config/buriedPointLogCfg [General] disable_env_detector is not true "
+            "(read by VEConfig::getBuriedPointLogCfgIni before VEDetector UI check)"
+        )
+        if need_recheck == 1:
+            issues.append(
+                "Registry need_recheck is 1 (triggers VEDetector UI on startup when buriedPointLogCfg disable_env_detector is not true)"
+            )
 
     expected_wddm = detected_driver.get("wddm_driver_version")
     if (
@@ -460,6 +508,13 @@ def check_env_detect_state(paths: dict[str, Any] | None = None) -> dict[str, Any
             "exists": ini_exists,
             "nv_driver_branch_version": ini_nv_branch,
             "backup_exists": Path(f"{ini_path}.bak").is_file(),
+        },
+        "buried_point_log_cfg": {
+            "path": str(buried_cfg_path),
+            "exists": buried_exists,
+            "disable_env_detector": buried_disable_raw,
+            "disabled_effective": buried_disabled_effective,
+            "backup_exists": Path(f"{buried_cfg_path}.bak").is_file(),
         },
         "detected_driver": detected_driver,
         "recent_logs": recent_logs,
@@ -525,6 +580,10 @@ def repair_env_detect_state(
 
     env_json_path = Path(resolved["env_detect_json"])
     ini_path = Path(resolved["common_setting_ini"])
+    buried_cfg_path = Path(
+        resolved.get("buried_point_log_cfg")
+        or (env_json_path.parent / "buriedPointLogCfg")
+    )
     reg_bak_path = env_json_path.parent / "hkcu_jianyingpro.envdetect.bak.json"
 
     target_wddm = before["detected_driver"].get("wddm_driver_version")
@@ -532,6 +591,14 @@ def repair_env_detect_state(
 
     planned_changes: list[dict[str, Any]] = []
     reg_vals = before["registry"]["values"]
+    if not before["buried_point_log_cfg"]["disabled_effective"]:
+        planned_changes.append(
+            {
+                "target": f"{buried_cfg_path}::disable_env_detector",
+                "before": before["buried_point_log_cfg"].get("disable_env_detector"),
+                "after": "true",
+            }
+        )
     if reg_vals.get("need_recheck") != 0:
         planned_changes.append(
             {
@@ -597,8 +664,15 @@ def repair_env_detect_state(
     backups["registry_backup"] = str(reg_bak_path)
     backups["env_detect_backup"] = _create_non_clobber_file_backup(env_json_path)
     backups["common_setting_backup"] = _create_non_clobber_file_backup(ini_path)
+    backups["buried_point_log_cfg_backup"] = _create_non_clobber_file_backup(
+        buried_cfg_path
+    )
 
-    # 1. Registry fix
+    # 1. Authoritative foreground VEDetector bypass in Config/buriedPointLogCfg
+    if not before["buried_point_log_cfg"]["disabled_effective"]:
+        _update_ini_general_key(buried_cfg_path, "disable_env_detector", "true")
+
+    # 2. Registry reset (need_recheck=0)
     _write_registry_dword(REGISTRY_SUBKEY, "need_recheck", 0)
     _write_registry_dword(REGISTRY_SUBKEY, "disable_env_detector", 1)
 

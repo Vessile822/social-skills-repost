@@ -275,8 +275,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         )
         print(
             f"EnvDetect       : healthy={env['healthy']} "
-            f"need_recheck={env['registry']['values'].get('need_recheck')} "
-            f"disable_env_detector={env['registry']['values'].get('disable_env_detector')}"
+            f"buriedPointLogCfg_disable={env['buried_point_log_cfg'].get('disable_env_detector')} "
+            f"need_recheck={env['registry']['values'].get('need_recheck')}"
         )
         if report["env_detect_repair"] is not None:
             rep = report["env_detect_repair"]

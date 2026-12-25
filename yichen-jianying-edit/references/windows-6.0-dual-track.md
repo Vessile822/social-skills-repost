@@ -179,7 +179,7 @@
 
 透過檢查 `VECreator.dll`、`VEDetector.exe`、`User Data\Log\VeDetector_*.log`、`User Data\Config\{EnvDetect.json, EnvDetectSimulate.json, commonSetting.ini}` 與登錄檔 `HKCU\Software\Bytedance\JianyingPro`，確認「每次啟動剪映都跳出『環境檢測中...』」並非草稿內容造成，而是以下連鎖條件所致：
 
-1. **啟動閘門（`VECreator.dll`）**：`CheckEnvDetectorTask::needStartVEDetectorUI` 會檢查 `HKCU\Software\Bytedance\JianyingPro` 下的 `need_recheck` 與 `disable_env_detector`。當 `need_recheck == 1` 且 `disable_env_detector` 為 `0` 或缺漏時，主程式會立即退出並改啟動前景 `VEDetector.exe`（環境檢測中...）。
+1. **啟動閘門（`VECreator.dll` + `VEConfig.dll`）**：`CheckEnvDetectorTask::needStartVEDetectorUI` 入口（`0x7e2500`）會先透過 `VEConfig::getBuriedPointLogCfgIni()` 讀取 `User Data\Config\buriedPointLogCfg`（無 `.ini` 副檔名）底下 `[General]` 的 `disable_env_detector`；唯有該值未設為 `true` 時，才會繼續讀取登錄檔 `HKCU\Software\Bytedance\JianyingPro` 的 `env_detector_version` 與 `need_recheck`。當 `need_recheck == 1` 且 `buriedPointLogCfg` 未啟用 `disable_env_detector=true` 時，主程式會立即退出並改啟動前景 `VEDetector.exe`（環境檢測中...）。
 2. **新驅動無限重觸發迴圈（`VEDetector.exe`）**：在較新的 NVIDIA 驅動（如本機 RTX 5060 Ti 由 `32.0.15.9579` 升級至 `32.0.16.1692` / `616.92`）上，前景 `VEDetector.exe`（`CheckAll`）每次都會在 `type:11`（`NvSettingsCheck` -> `updateDriver.cpp:1226`）提早中斷（`finish=False`），永遠無法抵達 `checkFinish`。
 3. **版本狀態脫鉤**：因前景檢測中斷，`EnvDetect.json` 停留在舊版驅動 `32.0.15.9579`、`commonSetting.ini` 停留在 `nv_driver_branch_version=595.79`，而背景首頁模擬檢測（`EnvDetectSimulate.json`）測得新驅動 `32.0.16.1692` 並保持 `need_recheck=1`，導致每一次重開剪映（例如新建草稿後冷啟動）都會無限重觸發「環境檢測中...」。
 4. **草稿中繼資料與 `root_meta_info.json` 原則**：`pyJianYingDraft` 範本預設的 `draft_meta_info.json` 與 `draft_settings` 時間與路徑欄位多為空值或 `0`。`draft_builder.py` 會正確填入 `draft_id`、`draft_name`、`draft_fold_path`、`draft_root_path`、`tm_draft_create`、`tm_draft_modified`、`tm_duration`、`draft_settings` 時間戳以及 `platform.os = "windows"`，同時**不改寫全域 `root_meta_info.json`**，讓剪映 6.0.0 在啟動時依碟上草稿目錄自然掛載。
@@ -197,9 +197,9 @@ python yichen-jianying-edit/scripts/win_jianying.py doctor
 python yichen-jianying-edit/scripts/win_jianying.py doctor --fix-env-detect
 ```
 
-`repair_env_detect_state()` 執行前會先檢查是否仍有 `JianyingPro.exe` / `VEDetector.exe` 在執行（若有則安全中止，絕不殺進程），建立不覆蓋既有備份的 `.bak`（`EnvDetect.json.bak`、`commonSetting.ini.bak`、`hkcu_jianyingpro.envdetect.bak.json`），接著設定：
+`repair_env_detect_state()` 執行前會先檢查是否仍有 `JianyingPro.exe` / `VEDetector.exe` 在執行（若有則安全中止，絕不殺進程），建立不覆蓋既有備份的 `.bak`（`buriedPointLogCfg.bak`、`EnvDetect.json.bak`、`commonSetting.ini.bak`、`hkcu_jianyingpro.envdetect.bak.json`），接著設定：
+- `User Data\Config\buriedPointLogCfg`（`[General]`）：寫入 `disable_env_detector=true`（`VECreator.dll` 真正讀取的開關，即使背景 `CheckAllSimulate` 後續將登錄檔 `need_recheck` 設回 `1` 也能徹底阻斷前景彈窗）
 - `HKCU\Software\Bytedance\JianyingPro\need_recheck = 0`（`REG_DWORD`）
-- `HKCU\Software\Bytedance\JianyingPro\disable_env_detector = 1`（`REG_DWORD`）
 - 同步 `EnvDetect.json` 的 NVIDIA `driver_version` 與 `commonSetting.ini` 的 `nv_driver_branch_version` 至現行安裝驅動版本。
 
 ---

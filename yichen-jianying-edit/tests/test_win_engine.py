@@ -993,6 +993,7 @@ class TestDraftBuilderEnvFixAndUIExporter(_MediaFixtureMixin, unittest.TestCase)
             env_json = cfg_dir / "EnvDetect.json"
             sim_json = cfg_dir / "EnvDetectSimulate.json"
             ini_file = cfg_dir / "commonSetting.ini"
+            buried_cfg = cfg_dir / "buriedPointLogCfg"
 
             env_json.write_text(
                 json.dumps(
@@ -1034,11 +1035,16 @@ class TestDraftBuilderEnvFixAndUIExporter(_MediaFixtureMixin, unittest.TestCase)
                 "[General]\r\nnv_driver_branch_version=595.79\r\nother_key=keep_me\r\n",
                 encoding="utf-8",
             )
+            buried_cfg.write_text(
+                "[General]\r\nallowMultipleOpen=false\r\nopenLog=false\r\n",
+                encoding="utf-8",
+            )
 
             mock_paths = {
                 "env_detect_json": env_json,
                 "env_detect_simulate_json": sim_json,
                 "common_setting_ini": ini_file,
+                "buried_point_log_cfg": buried_cfg,
                 "log_dir": log_dir,
             }
 
@@ -1105,6 +1111,23 @@ class TestDraftBuilderEnvFixAndUIExporter(_MediaFixtureMixin, unittest.TestCase)
                 self.assertEqual(reg_state["need_recheck"], 0)
                 self.assertEqual(reg_state["disable_env_detector"], 1)
 
+                # Verify buriedPointLogCfg has disable_env_detector=true and non-clobbering .bak
+                bp_bak = Path(f"{buried_cfg}.bak")
+                self.assertTrue(bp_bak.is_file())
+                self.assertNotIn(
+                    "disable_env_detector", bp_bak.read_text(encoding="utf-8")
+                )
+                bp_text = buried_cfg.read_text(encoding="utf-8")
+                self.assertIn("disable_env_detector=true", bp_text)
+                self.assertIn("allowMultipleOpen=false", bp_text)
+
+                # Even if background CheckAllSimulate later flips need_recheck back to 1,
+                # buriedPointLogCfg disable_env_detector=true keeps EnvDetect healthy.
+                reg_state["need_recheck"] = 1
+                after_sim = check_env_detect_state(mock_paths)
+                self.assertTrue(after_sim["healthy"])
+                self.assertTrue(after_sim["buried_point_log_cfg"]["disabled_effective"])
+
                 # Verify original backup preserves 595.79 across repeated runs
                 ini_bak = Path(f"{ini_file}.bak")
                 self.assertTrue(ini_bak.is_file())
@@ -1112,10 +1135,13 @@ class TestDraftBuilderEnvFixAndUIExporter(_MediaFixtureMixin, unittest.TestCase)
                 self.assertIn("616.92", ini_file.read_text(encoding="utf-8"))
                 self.assertIn("other_key=keep_me", ini_file.read_text(encoding="utf-8"))
 
-                # Second repair run must NOT clobber original .bak
+                # Second repair run must NOT clobber original .bak files
                 rep2 = repair_env_detect_state(mock_paths, apply=True)
                 self.assertTrue(rep2["verified_healthy"])
                 self.assertIn("595.79", ini_bak.read_text(encoding="utf-8"))
+                self.assertNotIn(
+                    "disable_env_detector", bp_bak.read_text(encoding="utf-8")
+                )
 
     def test_ui_exporter_topmost_release_and_missing_process_fallback(self) -> None:
         """`ui_exporter` releases topmost in `finally` on failure and falls back when process missing."""

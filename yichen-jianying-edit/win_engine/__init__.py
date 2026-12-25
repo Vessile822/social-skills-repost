@@ -204,6 +204,7 @@ def resolve_jianying_paths(
         / "Config"
         / "EnvDetectSimulate.json",
         "common_setting_ini": resolved_user_data / "Config" / "commonSetting.ini",
+        "buried_point_log_cfg": resolved_user_data / "Config" / "buriedPointLogCfg",
         "log_dir": resolved_user_data / "Log",
         "vendor_dir": DEFAULT_VENDOR_DIR,
     }
