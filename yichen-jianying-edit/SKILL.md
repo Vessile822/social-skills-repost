@@ -1,9 +1,46 @@
 ---
 name: yichen-jianying-edit
-description: 在装有匹配版本剪映的 Apple Silicon Mac 上，无界面生成可编辑草稿、修改已有多轨草稿的独立副本，或按明确要求导出原生 MP4。需要另行检出 Jianying Headless 核心项目；纯转写不使用本 Skill。
+description: 在 Windows 剪映 6.0.0 上透過 `win_engine` 執行雙軌自動化剪輯（原生明文草稿建立、10 種混合模式／Overlay、3D LUT／調色濾鏡、轉場、UI 自動匯出、FFmpeg NVENC GPU 直出，以及抖音／小紅書 `yichen-content-archive` 與口播 `edit_plan.py` 橋接），同時保留 Apple Silicon Mac 無界面剪輯入口。
 ---
 
-# 剪映无界面剪辑
+# 剪映自動化剪輯（Windows 6.0.0 雙軌 + macOS 無界面）
+
+## Windows 剪映 6.0.0 雙軌工作流（預設主力）
+
+在 Windows 環境下，直接使用本 Skill 內建的 `win_engine` 與統一 CLI `scripts/win_jianying.py`（無需 macOS `jianying-headless`，且會自動載入專案 `.venv`；不要改動全域 `jianying-editor` 目錄）。完整規格、JSON Schema 與 10 種混合模式對照見 [Windows 6.0.0 雙軌指南](references/windows-6.0-dual-track.md)。
+
+### 常用指令（執行前設 `PYTHONUTF8=1`）
+
+```powershell
+# 1. 環境健檢（含剪映 6.0.0、MixMode/LUT、FFmpeg NVENC 與 EnvDetect 狀態；修復加 --fix-env-detect）
+python "<SKILL_DIR>/scripts/win_jianying.py" doctor
+
+# 2. 搜尋本機可用資產（mix_mode / lut / filter / transition）
+python "<SKILL_DIR>/scripts/win_jianying.py" search-asset 疊加 --kind mix_mode
+python "<SKILL_DIR>/scripts/win_jianying.py" search-asset "D-Log M" --kind lut
+
+# 3. 橋接上游素材為 win-jianying-plan/v1
+python "<SKILL_DIR>/scripts/win_jianying.py" from-archive "<ARCHIVE_DIR>" -o "<WORK>/plan.json" --name "<PROJECT>" --canvas 1080x1920 --fps 30
+python "<SKILL_DIR>/scripts/win_jianying.py" from-compiled "<WORK>/compiled.json" -o "<WORK>/plan.json" --name "<PROJECT>"
+
+# 4. 雙軌執行（Track 1A 原生草稿 + Track 2 FFmpeg NVENC 10Mbps/25Mbps + manifest.json）
+python "<SKILL_DIR>/scripts/win_jianying.py" run "<WORK>/plan.json" --mode both --out-dir "<WORK>/out" --preset fast --on-conflict timestamp
+
+# 5. 單軌指令（僅建草稿 / 僅 GPU 直出 / 剪映 6.0.0 UI 自動匯出）
+python "<SKILL_DIR>/scripts/win_jianying.py" build-draft "<WORK>/plan.json" --on-conflict timestamp
+python "<SKILL_DIR>/scripts/win_jianying.py" export-ffmpeg "<WORK>/plan.json" -o "<WORK>/render.mp4" --preset fast
+python "<SKILL_DIR>/scripts/win_jianying.py" export-ui "<DRAFT_NAME>" -o "<WORK>/ui_render.mp4" --resolution 1080 --fps 30
+```
+
+### Windows 執行紀律
+- 預設不覆寫既有同名草稿（`--on-conflict error|timestamp`）；唯有明確確認覆寫時才加 `--overwrite`（會同步清除殘留的舊加密 `draft_content.json`）。
+- 濾鏡強度與不透明度嚴格限制在 `[0.0, 1.0]`；外部 `.cube` 3D LUT 直接引用原路徑，**絕不複製進草稿資料夾**。
+- 軌 2 編碼預設 `--preset fast`（`h264_nvenc` `10Mbps`），高畫質請用 `--preset high`（`hevc_nvenc` `25Mbps`）。
+- 若需執行 `doctor --fix-env-detect`，必須先由使用者手動關閉剪映，**嚴禁強制結束程序**。
+
+---
+
+## Apple Silicon macOS 無界面剪輯（原版路徑）
 
 默认交付可继续编辑的原生草稿。用户明确要求成片时才运行原生导出。
 无界面不等于无需安装剪映；此 Skill 不包含官方程序库或完整剪辑后端。
